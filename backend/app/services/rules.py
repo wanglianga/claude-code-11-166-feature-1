@@ -26,6 +26,7 @@ from ..models import (
     RequirementNode,
     Substitution,
 )
+from .external_rules import is_pseudo
 
 PASS = "passed"
 IN_PROGRESS = "in_progress"
@@ -182,7 +183,11 @@ def evaluate_node(
     passed: dict[str, GradeFact],
     subs: list[Substitution],
     exempted_nodes: set[str],
+    extra_passed: dict | None = None,
+    leaf_accept: dict[str, set[str]] | None = None,
 ) -> NodeResult:
+    extra_passed = extra_passed or {}
+    leaf_accept = leaf_accept or {}
     courses = _allocation_for_node(node, allocation)
 
     if node.node_type == "leaf":
@@ -191,25 +196,39 @@ def evaluate_node(
                 node.code, node.title, "leaf", True, 0,
                 "免修：仅免除该必修项，不增加学分", exempted=True, courses=[]
             )
-        bad = [c for c in courses if not is_accepted_for_leaf(node, c, subs)]
+        bad = [
+            c for c in courses
+            if not is_accepted_for_leaf(node, c, subs)
+            and c not in leaf_accept.get(node.code, set())
+        ]
         if bad:
             return NodeResult(
                 node.code, node.title, "leaf", False, 0,
-                f"课号 {','.join(bad)} 不在该叶子允许范围且无批准替代", courses=courses
+                f"课号 {','.join(bad)} 不在该叶子允许范围且无批准替代/校外认定",
+                courses=courses
             )
-        earned = sum(passed[c].half_credits for c in courses if c in passed)
         if not courses:
             return NodeResult(
                 node.code, node.title, "leaf", False, 0,
                 "尚无分配到该要求项的已通过课程", courses=[]
             )
+        earned = 0
+        for c in courses:
+            if c in passed:
+                earned += passed[c].half_credits
+            elif c in extra_passed:
+                # external recognition contributes only its granted home credits
+                earned += extra_passed[c].half_credits
         return NodeResult(
             node.code, node.title, "leaf", True, earned,
             "条件满足", courses=courses
         )
 
     child_results = [
-        evaluate_node(db, student_id, program_id, ch, allocation, passed, subs, exempted_nodes)
+        evaluate_node(
+            db, student_id, program_id, ch, allocation, passed, subs,
+            exempted_nodes, extra_passed, leaf_accept,
+        )
         for ch in node.children
     ]
 
@@ -260,6 +279,9 @@ def check_allocation(
     program_id: int,
     allocation: dict[str, list[str]],
     require_approvals: bool = True,
+    extra_passed: dict | None = None,
+    leaf_accept: dict[str, set[str]] | None = None,
+    external_problems: list[str] | None = None,
 ) -> AllocationCheck:
     """Full combination check for a candidate *whole* allocation.
 
@@ -268,9 +290,20 @@ def check_allocation(
     requirement tree as a combination, and — when formalising — that every
     node/course pair is covered by an active conditional approval on exactly
     that course.
+
+    ``extra_passed`` / ``leaf_accept`` carry approved external recognitions as
+    synthetic course codes; they contribute only their granted home credits.
+    ``external_problems`` are basis failures reported by the external layer
+    (frozen resolution, failed re-verification) that must block confirmation.
     """
-    problems: list[str] = []
+    extra_passed = extra_passed or {}
+    leaf_accept = leaf_accept or {}
+    problems: list[str] = list(external_problems or [])
     passed = effective_passed(db, student_id)
+    # Approved external recognitions behave as effective passes for the
+    # concrete codes appearing in the allocation.
+    for code, fact in extra_passed.items():
+        passed.setdefault(code, fact)
     ip = in_progress_codes(db, student_id)
     subs = active_substitutions(db, student_id, program_id)
     exemptions = active_exemptions(db, student_id, program_id)
@@ -298,17 +331,22 @@ def check_allocation(
                 else:
                     problems.append(f"课程 {code} 无有效通过成绩（未通过/未知/缺成绩）")
 
-    # 2. leaf acceptance (allowed code or approved substitution)
+    # 2. leaf acceptance (allowed code, approved substitution, or external)
     for node_code, code in flat:
         node = idx.get(node_code)
         if node and node.node_type == "leaf" and code in passed:
-            if not is_accepted_for_leaf(node, code, subs):
+            if (
+                not is_accepted_for_leaf(node, code, subs)
+                and code not in leaf_accept.get(node_code, set())
+            ):
                 problems.append(
                     f"课程 {code} 不被叶子 {node.title}（{node.code}）认可："
-                    "既不在允许课号表，也无针对本生的批准替代"
+                    "既不在允许课号表，也无批准替代或校外认定"
                 )
 
-    # 3. conditional approval coverage (explicit course sets only)
+    # 3. conditional approval coverage (explicit course sets only).
+    # External recognitions carry their own per-student approval, so synthetic
+    # EXT- codes are exempt from the conditional-approval coverage check.
     if require_approvals:
         approvals = db.scalars(
             select(ConditionalApproval).where(
@@ -323,6 +361,8 @@ def check_allocation(
                 c.strip() for c in ap.course_codes.split(",") if c.strip()
             )
         for node_code, code in flat:
+            if is_pseudo(code):
+                continue
             if code not in cover.get(node_code, set()):
                 problems.append(
                     f"分配 {code} → {node_code} 缺少该要求岗对该具体课程的有效有条件认可"
@@ -331,7 +371,10 @@ def check_allocation(
     # 4. evaluate the whole tree combination
     roots = root_nodes(db, program_id)
     root_results = [
-        evaluate_node(db, student_id, program_id, r, allocation, passed, subs, exemptions)
+        evaluate_node(
+            db, student_id, program_id, r, allocation, passed, subs,
+            exemptions, extra_passed, leaf_accept,
+        )
         for r in roots
     ]
     for r in root_results:

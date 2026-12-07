@@ -6,12 +6,20 @@ import StudentPage from './pages/StudentPage'
 import ReviewPage from './pages/ReviewPage'
 import RegistrarPage from './pages/RegistrarPage'
 import AuditPage from './pages/AuditPage'
+import ExternalMaterialsPage from './pages/ExternalMaterialsPage'
+import ExternalExpertPage from './pages/ExternalExpertPage'
+import ExternalReviewPage from './pages/ExternalReviewPage'
+import ExternalCreditPage from './pages/ExternalCreditPage'
 import type { Role } from './types'
 
 const NAV: { key: string; label: string; roles: Role[] }[] = [
   { key: 'student', label: '学生课单与归类候选', roles: ['student', 'counselor'] },
+  { key: 'external-materials', label: '校外认定·个人材料', roles: ['student', 'counselor'] },
   { key: 'program', label: '培养方案与事实维护', roles: ['college_admin'] },
+  { key: 'external-expert', label: '校外认定·专家组合对照', roles: ['college_admin', 'requirement_reviewer'] },
   { key: 'review', label: '分要求审查与课程承诺', roles: ['requirement_reviewer'] },
+  { key: 'external-review', label: '校外认定·真实性复核', roles: ['requirement_reviewer', 'college_admin'] },
+  { key: 'external-credit', label: '校外认定·学分归类与追查', roles: ['student', 'counselor', 'college_admin', 'requirement_reviewer', 'registrar'] },
   { key: 'registrar', label: '正式整审与异议更正', roles: ['registrar'] },
   { key: 'audit', label: '办理记录（时间线）', roles: ['student', 'counselor', 'college_admin', 'requirement_reviewer', 'registrar'] },
 ]
@@ -52,8 +60,12 @@ function Shell() {
         <Routes>
           <Route path="/" element={<Navigate to={items[0] ? `/${items[0].key}` : '/audit'} replace />} />
           <Route path="/student" element={<StudentPage />} />
+          <Route path="/external-materials" element={<ExternalMaterialsPage />} />
           <Route path="/program" element={<ProgramPage />} />
+          <Route path="/external-expert" element={<ExternalExpertPage />} />
           <Route path="/review" element={<ReviewPage />} />
+          <Route path="/external-review" element={<ExternalReviewPage />} />
+          <Route path="/external-credit" element={<ExternalCreditPage />} />
           <Route path="/registrar" element={<RegistrarPage />} />
           <Route path="/audit" element={<AuditPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />

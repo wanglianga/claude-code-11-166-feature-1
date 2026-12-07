@@ -182,4 +182,142 @@ export interface AuditState {
   problems: string[]
   formal_reviews: FormalReview[]
   correction_todos: CorrectionTodo[]
+  external_recognitions?: ExternalRecognitionDetail[]
+}
+
+// --------------------------------------------------------------------------- //
+// External (exchange) credit recognition
+// --------------------------------------------------------------------------- //
+export interface ExternalSchool {
+  id: number
+  code: string
+  name: string
+}
+
+export interface ExternalCourseVersion {
+  id: number
+  school_id: number
+  school_code: string
+  school_name: string
+  source_course_code: string
+  source_course_name: string
+  syllabus_version: string
+  half_credits: number
+  frozen: boolean
+  freeze_note: string | null
+}
+
+export interface ExternalResolution {
+  id: number
+  program_id: number
+  target_kind: 'home_course' | 'elective_quota'
+  target_node_code: string | null
+  target_title: string
+  granted_half_credits: number
+  required_source_half_credits: number
+  status: string
+  expert_id: number
+  created_day: number
+  frozen_day: number | null
+  freeze_note: string | null
+  expert_note: string | null
+  items: ExternalCourseVersion[]
+}
+
+export interface ExternalTranscriptRecordView {
+  record_id: number
+  external_course_version_id?: number
+  school_code: string
+  school_name: string
+  source_course_code: string
+  source_course_name: string
+  syllabus_version: string
+  term: string
+  grade_status: string
+  original_half_credits: number
+  authenticity_status: string
+  authenticity_note: string | null
+  voided: boolean
+  void_note: string | null
+}
+
+export interface ExternalRecognitionDetail {
+  id: number
+  application_id: number
+  student_id: number
+  resolution_id: number
+  resolution_status: string | null
+  target_kind: string
+  target_node_code: string | null
+  target_title: string
+  granted_half_credits: number
+  source_half_credits: number
+  surplus_half_credits: number
+  surplus_reason: string
+  status: string
+  review_note: string | null
+  reviewed_day: number | null
+  formally_adopted: boolean
+  formal_review_id: number | null
+  correction_case_id: number | null
+  pseudo_code: string
+  records: ExternalTranscriptRecordView[]
+}
+
+export interface ExternalApplicationView {
+  id: number
+  student_id: number
+  program_id: number
+  status: string
+  submitted_by: number
+  submitted_day: number
+  decided_day: number | null
+  note: string | null
+  records: ExternalTranscriptRecordView[]
+  recognitions: ExternalRecognitionDetail[]
+}
+
+export interface ExternalCorrectionCaseView {
+  id: number
+  kind: string
+  affected_school_code: string
+  affected_source_course_code: string
+  affected_syllabus_version: string
+  detail: string
+  status: string
+  created_day: number
+  resolved_day: number | null
+  resolved_note: string | null
+  recognition_ids: number[]
+}
+
+export interface ExternalWorkload {
+  route: string
+  content_reviews: number
+  content_review_minutes: number
+  personal_checks_done: number
+  personal_check_minutes: number
+  pending_authenticity: number
+  pending_recognitions: number
+  open_correction_cases: number
+  total_minutes_spent: number
+  formula: { shared_route_20: number; per_case_route_20: number; content_minutes: number; personal_minutes: number }
+}
+
+export interface ExternalTraceRow {
+  student_id: number
+  school_code: string
+  source_course_code: string
+  syllabus_version: string
+  term: string
+  grade_status: string
+  record_id: number
+  recognition_id: number
+  target_title: string
+  target_node_code: string | null
+  granted_half_credits: number
+  status: string
+  released: boolean
+  formal_review_id: number | null
+  correction_case_id: number | null
 }

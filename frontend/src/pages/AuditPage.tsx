@@ -17,6 +17,20 @@ const ACTION_LABEL: Record<string, string> = {
   raise_objection: '学生提出异议',
   answer_objection: '教务答复异议',
   resolve_correction_todo: '更正待办处理',
+  external_school_create: '登记来源校',
+  external_version_create: '登记来源课程版本',
+  external_resolution_create: '建立通用内容认定',
+  external_resolution_revoke: '撤销通用内容认定',
+  external_application_submit: '提交校外认定申请',
+  external_application_withdraw: '撤回校外认定申请（释放占用）',
+  external_authenticity: '本人材料真实性核实',
+  external_recognition_approve: '逐人批准校外认定',
+  external_recognition_reject: '驳回校外认定',
+  external_recognition_waiting: '校外认定待补材料',
+  external_version_freeze: '冻结来源大纲版本',
+  external_grade_correction: '来源成绩更正',
+  external_correction_case: '开立校外更正案件',
+  external_correction_resolve: '处理校外更正案件',
 }
 
 export default function AuditPage() {

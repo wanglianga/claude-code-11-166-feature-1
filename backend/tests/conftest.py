@@ -37,6 +37,12 @@ def auth(client):
         "elec_reviewer": login(client, "wuxx"),
         "sub_reviewer": login(client, "sunqt"),
         "registrar": login(client, "zhengjw"),
+        "zhaojh": login(client, "zhaojh"),
+        "qianmy": login(client, "qianmy"),
+        "libei": login(client, "libei"),
+        "shenke": login(client, "shenke"),
+        "expert_he": login(client, "hezr"),
+        "expert_lv": login(client, "lvms"),
     }
 
 

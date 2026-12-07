@@ -199,6 +199,9 @@ class AllocationEntry(BaseModel):
 class FormalReviewIn(BaseModel):
     student_id: int
     allocation: list[AllocationEntry]
+    # approved external recognitions chosen for this whole review; each enters
+    # the allocation as a synthetic EXT- code carrying only granted home credits
+    recognition_ids: list[int] | None = None
     day: int = 0
 
 

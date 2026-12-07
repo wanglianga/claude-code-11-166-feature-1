@@ -371,3 +371,327 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String(80))
     detail: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+# --------------------------------------------------------------------------- #
+# External (exchange) credit recognition
+#
+# Chosen expert organisation (the task allows one of two): the *shared content
+# resolution* route. College experts approve once, per source-school + syllabus
+# version, which source course versions jointly cover which home target; each
+# student then still gets an independent authenticity check and their own
+# approval. The shared resolution is never a personal permit: it contains no
+# student reference and cannot carry case-specific exceptions.
+# --------------------------------------------------------------------------- #
+class ExternalSchool(Base):
+    """A source (external) school. The stable identity is the school code;
+    same-named schools with different codes are different organisations
+    (a syllabus correction at one never touches the other)."""
+
+    __tablename__ = "external_schools"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(30), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(160))
+
+
+class ExternalCourseVersion(Base):
+    """One versioned teaching entry at a source school, identified by the
+    *stable source course code* + syllabus version. Two rows that differ in
+    syllabus version are different content objects."""
+
+    __tablename__ = "external_course_versions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    school_id: Mapped[int] = mapped_column(ForeignKey("external_schools.id"), index=True)
+    source_course_code: Mapped[str] = mapped_column(String(40), index=True)
+    source_course_name: Mapped[str] = mapped_column(String(160))
+    syllabus_version: Mapped[str] = mapped_column(String(40))
+    half_credits: Mapped[int] = mapped_column(Integer)  # credits as awarded by the source
+    # A version flagged wrong (e.g. mislabelled syllabus) is frozen: no new
+    # pre-reviews may rely on it. The row is never deleted so history survives.
+    frozen: Mapped[bool] = mapped_column(Boolean, default=False)
+    freeze_note: Mapped[str | None] = mapped_column(String(300))
+
+    __table_args__ = (
+        UniqueConstraint(
+            "school_id", "source_course_code", "syllabus_version",
+            name="uq_external_course_version",
+        ),
+    )
+
+
+class ExternalRecognitionResolution(Base):
+    """Shared *content* decision by college experts: an explicit set of
+    external course versions (same school, same syllabus version) jointly
+    covers one home target, and at most ``granted_half_credits`` home credits
+    may be granted per student for that target.
+
+    Target kinds:
+      - home_course: recognised AS a specific home course (node_code set,
+        granted credits only, surplus source credits never spill elsewhere);
+      - elective_quota: recognised as elective quota without a concrete course
+        code (node_code may be null; only a credit allowance exists).
+
+    A resolution holds no student id and therefore can never encode a personal
+    exception. Case-specific permits live on ExternalRecognition per student.
+    """
+
+    __tablename__ = "external_recognition_resolutions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    program_id: Mapped[int] = mapped_column(ForeignKey("programs.id"), index=True)
+    target_kind: Mapped[str] = mapped_column(String(20))  # home_course / elective_quota
+    target_node_code: Mapped[str | None] = mapped_column(String(40))
+    target_title: Mapped[str] = mapped_column(String(160))
+    granted_half_credits: Mapped[int] = mapped_column(Integer)
+    # minimum total source half credits the group must cover to count
+    required_source_half_credits: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20), default="active")  # active / frozen / revoked
+    expert_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_day: Mapped[int] = mapped_column(Integer, default=0)
+    frozen_day: Mapped[int | None] = mapped_column(Integer)
+    freeze_note: Mapped[str | None] = mapped_column(String(300))
+    expert_note: Mapped[str | None] = mapped_column(String(400))
+
+    items: Mapped[list["ExternalResolutionItem"]] = relationship(
+        back_populates="resolution", cascade="all, delete-orphan",
+        order_by="ExternalResolutionItem.id",
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "target_kind in ('home_course','elective_quota')",
+            name="ck_resolution_target_kind",
+        ),
+        CheckConstraint(
+            "status in ('active','frozen','revoked')", name="ck_resolution_status"
+        ),
+    )
+
+
+class ExternalResolutionItem(Base):
+    """One member course version of a shared resolution's explicit set."""
+
+    __tablename__ = "external_resolution_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    resolution_id: Mapped[int] = mapped_column(
+        ForeignKey("external_recognition_resolutions.id"), index=True
+    )
+    external_course_version_id: Mapped[int] = mapped_column(
+        ForeignKey("external_course_versions.id")
+    )
+
+    resolution: Mapped[ExternalRecognitionResolution] = relationship(
+        back_populates="items"
+    )
+
+
+class ExternalApplication(Base):
+    """A student's external credit recognition application. It bundles the
+    structured fictional transcript entries the student submitted and the
+    per-person recognition decisions.
+
+    Lifecycle:
+      submitted -> under_review -> approved / rejected / waiting_material
+      A student may withdraw a *submitted* application (nothing adopted yet),
+      which releases its quota occupation. Once any recognition inside it has
+      entered a formal pre-audit, withdrawal is refused: a correction case is
+      required instead, the original file is never deleted.
+    """
+
+    __tablename__ = "external_applications"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    program_id: Mapped[int] = mapped_column(ForeignKey("programs.id"))
+    status: Mapped[str] = mapped_column(String(30), default="submitted")
+    # submitted / under_review / waiting_material / approved / rejected /
+    # withdrawn / correction_pending / corrected
+    submitted_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    submitted_day: Mapped[int] = mapped_column(Integer, default=0)
+    decided_day: Mapped[int | None] = mapped_column(Integer)
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    note: Mapped[str | None] = mapped_column(String(400))
+
+    records: Mapped[list["ExternalTranscriptRecord"]] = relationship(
+        back_populates="application", cascade="all, delete-orphan",
+        order_by="ExternalTranscriptRecord.id",
+    )
+    recognitions: Mapped[list["ExternalRecognition"]] = relationship(
+        back_populates="application", cascade="all, delete-orphan",
+        order_by="ExternalRecognition.id",
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "status in ('submitted','under_review','waiting_material','approved',"
+            "'rejected','withdrawn','correction_pending','corrected')",
+            name="ck_external_application_status",
+        ),
+    )
+
+
+class ExternalTranscriptRecord(Base):
+    """One structured fictional transcript line submitted by the student:
+    source school, stable source course code, study term, syllabus version,
+    grade and original source credits. No OCR / real university API involved."""
+
+    __tablename__ = "external_transcript_records"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    application_id: Mapped[int] = mapped_column(
+        ForeignKey("external_applications.id"), index=True
+    )
+    external_course_version_id: Mapped[int] = mapped_column(
+        ForeignKey("external_course_versions.id")
+    )
+    term: Mapped[str] = mapped_column(String(20))
+    grade_status: Mapped[str] = mapped_column(String(20))  # passed / failed / in_progress / unknown
+    original_half_credits: Mapped[int] = mapped_column(Integer)
+    # authenticity review of THIS student's OWN evidence
+    authenticity_status: Mapped[str] = mapped_column(String(20), default="unverified")
+    # unverified / verified / disputed
+    authenticity_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    authenticity_day: Mapped[int | None] = mapped_column(Integer)
+    authenticity_note: Mapped[str | None] = mapped_column(String(300))
+    # when the source later confirms a syllabus mislabel / grade correction,
+    # the original record is retained but flagged; a correction case is opened.
+    voided: Mapped[bool] = mapped_column(Boolean, default=False)
+    void_note: Mapped[str | None] = mapped_column(String(300))
+
+    application: Mapped[ExternalApplication] = relationship(back_populates="records")
+
+    __table_args__ = (
+        CheckConstraint(
+            "grade_status in ('passed','failed','in_progress','unknown')",
+            name="ck_external_grade_status",
+        ),
+        CheckConstraint(
+            "authenticity_status in ('unverified','verified','disputed')",
+            name="ck_authenticity_status",
+        ),
+    )
+
+
+class ExternalRecognition(Base):
+    """The per-student recognition decision (layer 3: home-creditable amount).
+    Every student must be independently approved even when the shared content
+    resolution is reused.
+
+    Quota rule: within one degree, a source pass fact (one transcript record)
+    can be counted by at most one recognition — the unique index below enforces
+    that no live recognition reuses the same record twice. Re-applying the same
+    source course in a second application can only create a new record whose
+    recognition is blocked while the earlier live recognition still occupies
+    the fact.
+    """
+
+    __tablename__ = "external_recognitions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    application_id: Mapped[int] = mapped_column(
+        ForeignKey("external_applications.id"), index=True
+    )
+    student_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    program_id: Mapped[int] = mapped_column(ForeignKey("programs.id"))
+    resolution_id: Mapped[int] = mapped_column(
+        ForeignKey("external_recognition_resolutions.id")
+    )
+    target_kind: Mapped[str] = mapped_column(String(20))  # home_course / elective_quota
+    target_node_code: Mapped[str | None] = mapped_column(String(40))
+    target_title: Mapped[str] = mapped_column(String(160))
+    # the home credits actually granted — never more than the resolution cap,
+    # never inflated by surplus source credits
+    granted_half_credits: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(30), default="pending")
+    # pending / approved / rejected / waiting_material / voided / corrected
+    reviewer_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    reviewed_day: Mapped[int | None] = mapped_column(Integer)
+    review_note: Mapped[str | None] = mapped_column(String(400))
+    # set once the recognition has been adopted into a confirmed formal review;
+    # after that the occupied source facts cannot be silently released
+    formally_adopted: Mapped[bool] = mapped_column(Boolean, default=False)
+    formal_review_id: Mapped[int | None] = mapped_column(ForeignKey("formal_reviews.id"))
+    # correction case linkage when the source basis changes afterwards
+    correction_case_id: Mapped[int | None] = mapped_column(
+        ForeignKey("external_correction_cases.id")
+    )
+
+    application: Mapped[ExternalApplication] = relationship(back_populates="recognitions")
+
+    __table_args__ = (
+        CheckConstraint(
+            "target_kind in ('home_course','elective_quota')",
+            name="ck_recognition_target_kind",
+        ),
+        CheckConstraint(
+            "status in ('pending','approved','rejected','waiting_material',"
+            "'voided','corrected')", name="ck_recognition_status"
+        ),
+    )
+
+
+class ExternalRecognitionRecordUse(Base):
+    """Association row: which transcript record (source pass fact) occupies
+    quota in which recognition. Unique on the record for live uses so a source
+    fact can never be counted twice within the same degree."""
+
+    __tablename__ = "external_recognition_record_uses"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    recognition_id: Mapped[int] = mapped_column(
+        ForeignKey("external_recognitions.id"), index=True
+    )
+    transcript_record_id: Mapped[int] = mapped_column(
+        ForeignKey("external_transcript_records.id"), index=True
+    )
+    # live uses occupy quota; released rows are kept for the audit trail
+    released: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    __table_args__ = (
+        Index(
+            "uq_external_fact_single_live_use",
+            "transcript_record_id",
+            unique=True,
+            sqlite_where=text("released = 0"),
+        ),
+    )
+
+
+class ExternalCorrectionCase(Base):
+    """Opened when the source later confirms a syllabus-version mislabel or a
+    grade correction. It locates every personal recognition referencing the
+    affected version/combination, pauses new pre-reviews (resolution frozen),
+    and preserves the original grades and expert reasoning verbatim."""
+
+    __tablename__ = "external_correction_cases"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(40))  # syllabus_mislabel / grade_correction
+    affected_school_code: Mapped[str] = mapped_column(String(30))
+    affected_source_course_code: Mapped[str] = mapped_column(String(40))
+    affected_syllabus_version: Mapped[str] = mapped_column(String(40))
+    detail: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="open")  # open / resolved
+    created_day: Mapped[int] = mapped_column(Integer, default=0)
+    resolved_day: Mapped[int | None] = mapped_column(Integer)
+    resolved_note: Mapped[str | None] = mapped_column(String(400))
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+
+
+class ExternalCorrectionCaseLink(Base):
+    """A correction case may touch several personal recognitions, and one
+    recognition may accumulate several cases over its life; this keeps every
+    link instead of overwriting a single case id."""
+
+    __tablename__ = "external_correction_case_links"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    case_id: Mapped[int] = mapped_column(
+        ForeignKey("external_correction_cases.id"), index=True
+    )
+    recognition_id: Mapped[int] = mapped_column(
+        ForeignKey("external_recognitions.id"), index=True
+    )

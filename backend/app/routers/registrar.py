@@ -33,7 +33,8 @@ def submit_formal_review(body: FormalReviewIn, db: Session = Depends(get_db),
         raise HTTPException(404, "学生或其培养方案不存在")
     allocation = [e.model_dump() for e in body.allocation]
     review, problems, summary = create_formal_review(
-        db, registrar, body.student_id, student.program_id, allocation, body.day
+        db, registrar, body.student_id, student.program_id, allocation, body.day,
+        recognition_ids=body.recognition_ids,
     )
     db.commit()
     db.refresh(review)

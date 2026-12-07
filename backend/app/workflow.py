@@ -40,6 +40,8 @@ from .services.rules import (
     effective_passed,
     node_map,
 )
+from .services.external_rules import build_formal_augment, pseudo_code
+from .services.external_workflow import mark_formally_adopted
 
 
 def _log(db: Session, actor_id: int, action: str, detail: str,
@@ -186,13 +188,35 @@ def withdraw_approval(
 def create_formal_review(
     db: Session, registrar: User, student_id: int, program_id: int,
     allocation_list: list[dict], day: int,
+    recognition_ids: list[int] | None = None,
 ) -> tuple[FormalReview | None, list[str], dict]:
     allocation: dict[str, list[str]] = {}
     for entry in allocation_list:
         allocation.setdefault(entry["node_code"], []).extend(entry["course_codes"])
 
-    check = check_allocation(db, student_id, program_id, allocation,
-                             require_approvals=True)
+    # External recognitions: validate the three layers again and inject the
+    # chosen ones as synthetic passed courses accepted at their target leaf.
+    entries = [{"recognition_ids": recognition_ids}] if recognition_ids is not None else None
+    extra_passed, leaf_accept, ext_problems, chosen_recs = build_formal_augment(
+        db, student_id, program_id, entries
+    )
+    wanted_ids = set(recognition_ids or [])
+    skipped = wanted_ids - {r.id for r in chosen_recs}
+    for rid in skipped:
+        ext_problems.append(f"校外认定 #{rid} 当前不可用（决议暂停/依据失效/额度重复）")
+    for rec in chosen_recs:
+        code = pseudo_code(rec.id)
+        if rec.target_node_code:
+            allocation.setdefault(rec.target_node_code, []).append(code)
+        # elective_quota recognitions without a node code are shown but cannot
+        # be placed until the registrar assigns them to a credits node via a
+        # leaf-less path; the demo routes them through target leaves.
+
+    check = check_allocation(
+        db, student_id, program_id, allocation,
+        require_approvals=True, extra_passed=extra_passed,
+        leaf_accept=leaf_accept, external_problems=ext_problems,
+    )
     review = FormalReview(
         student_id=student_id,
         program_id=program_id,
@@ -217,6 +241,7 @@ def create_formal_review(
     review.confirmed_day = day
     review.result_note = (
         f"整份分配同时满足全部条件，正式确认；共 {check.total_half_credits / 2:g} 学分"
+        + (f"（含校外认定 {len(chosen_recs)} 项，仅计批准目标学分）" if chosen_recs else "")
     )
     db.add(review)
     db.flush()
@@ -232,6 +257,8 @@ def create_formal_review(
     for u in old:
         db.delete(u)
     passed = effective_passed(db, student_id)
+    for code, fact in extra_passed.items():
+        passed.setdefault(code, fact)
     for node_code, codes in allocation.items():
         for code in codes:
             db.add(FormalUsage(
@@ -242,6 +269,10 @@ def create_formal_review(
                 course_code=code,
                 half_credits=passed[code].half_credits,
             ))
+    if chosen_recs:
+        mark_formally_adopted(
+            db, review.id, [r.id for r in chosen_recs], day
+        )
     # Mark every candidate covered by this allocation as formalized.
     cands = db.scalars(
         select(ClassificationCandidate).where(

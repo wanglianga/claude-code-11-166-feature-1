@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .routers import auth as auth_router
 from .routers import catalog as catalog_router
 from .routers import common as common_router
+from .routers import external as external_router
 from .routers import review as review_router
 from .routers import registrar as registrar_router
 from .routers import students as students_router
@@ -36,6 +37,7 @@ app.include_router(common_router.router)
 app.include_router(students_router.router)
 app.include_router(review_router.router)
 app.include_router(registrar_router.router)
+app.include_router(external_router.router)
 
 
 @app.on_event("startup")

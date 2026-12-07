@@ -43,6 +43,12 @@ from ..services.rules import (
     node_map,
     root_nodes,
 )
+from ..services.external_rules import (
+    adopted_augment,
+    approved_recognitions,
+    pseudo_code,
+    recognition_detail,
+)
 from ..workflow import correct_grade, submit_candidate
 
 router = APIRouter(prefix="/api", tags=["student"])
@@ -219,10 +225,16 @@ def audit_state(student_id: int, db: Session = Depends(get_db),
     passed = effective_passed(db, student_id)
     ip = in_progress_codes(db, student_id)
     formal = current_formal_allocation(db, student_id, program_id)
+    # Adopted external recognitions stay part of the preserved formal view even
+    # after their source basis is later voided (original allocation is kept).
+    adopted_passed, adopted_accept = adopted_augment(db, student_id, program_id)
     # Check the formal allocation if one exists, otherwise check an empty one
     # so gaps are reported against the full tree.
-    check = check_allocation(db, student_id, program_id, formal,
-                             require_approvals=False)
+    check = check_allocation(
+        db, student_id, program_id, formal,
+        require_approvals=False,
+        extra_passed=adopted_passed, leaf_accept=adopted_accept,
+    )
     reviews = list(db.scalars(
         select(FormalReview)
         .where(FormalReview.student_id == student_id)
@@ -257,6 +269,11 @@ def audit_state(student_id: int, db: Session = Depends(get_db),
     ).all())
     leaves_info = []
     all_nodes = list(node_map(db, program_id).values())
+    ext_recs = approved_recognitions(db, student_id, program_id)
+    ext_by_leaf: dict[str, list[str]] = {}
+    for rec in ext_recs:
+        if rec.target_node_code:
+            ext_by_leaf.setdefault(rec.target_node_code, []).append(pseudo_code(rec.id))
     for n in all_nodes:
         if n.node_type != "leaf":
             continue
@@ -268,6 +285,7 @@ def audit_state(student_id: int, db: Session = Depends(get_db),
             "allowed_codes": allowed,
             "substituted_codes": substituted,
             "approved_codes": sorted(set(coverage.get(n.code, []))),
+            "external_codes": sorted(set(ext_by_leaf.get(n.code, []))),
         })
 
     def walk(results):
@@ -309,6 +327,7 @@ def audit_state(student_id: int, db: Session = Depends(get_db),
              "status": t.status, "created_day": t.created_day}
             for t in todos
         ],
+        "external_recognitions": [recognition_detail(db, r) for r in ext_recs],
     }
 
 

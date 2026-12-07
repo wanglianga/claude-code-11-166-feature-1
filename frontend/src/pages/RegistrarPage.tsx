@@ -1,7 +1,19 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
-import { ErrorCallout, InfoCallout, TreeView, statusBadge } from '../components'
+import { ErrorCallout, InfoCallout, TreeView, halfCreditText, statusBadge } from '../components'
 import type { AuditState, CorrectionTodo, FormalReview, Objection, User } from '../types'
+
+interface ExternalRecognitionOption {
+  id: number
+  target_node_code: string | null
+  target_title: string
+  granted_half_credits: number
+  status: string
+  formally_adopted: boolean
+  pseudo_code: string
+  surplus_half_credits: number
+  surplus_reason: string
+}
 
 interface LeafInfo {
   code: string
@@ -25,6 +37,7 @@ export default function RegistrarPage() {
   const [todos, setTodos] = useState<CorrectionTodo[]>([])
   const [objections, setObjections] = useState<Objection[]>([])
   const [allocation, setAllocation] = useState<Record<string, string[]>>({})
+  const [recognitionIds, setRecognitionIds] = useState<number[]>([])
   const [day, setDay] = useState(0)
   const [lastResult, setLastResult] = useState<FormalResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -44,6 +57,8 @@ export default function RegistrarPage() {
     const initial: Record<string, string[]> = {}
     for (const leaf of s.leaves_info ?? []) initial[leaf.code] = s.formal_allocation[leaf.code] ?? []
     setAllocation(initial)
+    setRecognitionIds((s.external_recognitions ?? [])
+      .filter((r) => r.formally_adopted).map((r) => r.id))
     setLastResult(null)
   }
   useEffect(() => { if (studentId) load(studentId).catch((e) => setError(e.message)) }, [studentId])
@@ -62,6 +77,16 @@ export default function RegistrarPage() {
     })
   }
 
+  const externalRecs = useMemo(
+    () => (state?.external_recognitions ?? []).filter((r) => r.status === 'approved'),
+    [state],
+  )
+  function toggleRecognition(id: number) {
+    setRecognitionIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    )
+  }
+
   async function submit() {
     setError(null); setMsg(null); setLastResult(null)
     try {
@@ -71,6 +96,7 @@ export default function RegistrarPage() {
         allocation: Object.entries(allocation)
           .filter(([, codes]) => codes.length > 0)
           .map(([node_code, course_codes]) => ({ node_code, course_codes })),
+        recognition_ids: recognitionIds,
       }
       const r = await api.post<FormalResponse>('/api/registrar/formal-reviews', body)
       setLastResult(r)
@@ -162,6 +188,23 @@ export default function RegistrarPage() {
                 ))}
               </tbody>
             </table>
+            <h2 style={{ fontSize: 15, margin: '14px 0 6px' }}>校外成绩认定（仅按批准目标学分计入，来源余学分不自动转用）</h2>
+            {externalRecs.length === 0 && <div className="muted">该学生当前没有已批准的校外认定</div>}
+            <div className="pill-row">
+              {externalRecs.map((r) => {
+                const selected = recognitionIds.includes(r.id)
+                return (
+                  <button key={r.id} type="button"
+                    className={`btn small ${selected ? '' : 'secondary'}`}
+                    title={r.surplus_reason || '已逐人批准'}
+                    onClick={() => toggleRecognition(r.id)}>
+                    {r.pseudo_code} {r.target_title}（{r.granted_half_credits / 2}学分）
+                    {r.surplus_half_credits > 0 ? `｜余${r.surplus_half_credits / 2}学分不计` : ''}
+                    {r.formally_adopted ? '｜已采用' : ''}{selected ? ' ✓已选' : ''}
+                  </button>
+                )
+              })}
+            </div>
             <div style={{ marginTop: 12 }} className="flex">
               <button className="btn" onClick={submit}>提交整份预审（全组合校验）</button>
               <span className="muted">草案不产生正式用途；只有全部条件同时成立才正式确认</span>
